@@ -18,15 +18,9 @@ const { build } = require('vite')
 const configFactory = require('../config/vite.config')
 const paths = require('../config/paths')
 const checkRequiredFiles = require('react-dev-utils/checkRequiredFiles')
-const FileSizeReporter = require('react-dev-utils/FileSizeReporter')
 const printHostingInstructions = require('react-dev-utils/printHostingInstructions')
 
-const measureFileSizesBeforeBuild = FileSizeReporter.measureFileSizesBeforeBuild
-const printFileSizesAfterBuild = FileSizeReporter.printFileSizesAfterBuild
 const hasYarnLock = fs.existsSync(paths.yarnLockFile)
-
-const WARN_AFTER_BUNDLE_GZIP_SIZE = 512 * 1024
-const WARN_AFTER_CHUNK_GZIP_SIZE = 1024 * 1024
 
 const isInteractive = process.stdout.isTTY
 
@@ -48,35 +42,20 @@ versioning()
   })
   .then(() => {
     config = configFactory('production')
-    checkBrowsers(paths.appPath, isInteractive)
+    return checkBrowsers(paths.appPath, isInteractive)
       .then(() => {
-        return measureFileSizesBeforeBuild(paths.appBuild)
-      })
-      .then((previousFileSizes) => {
         fs.emptyDirSync(paths.appBuild)
         copyPublicFolder()
-        return buildVite(previousFileSizes)
+        console.log('Creating an optimized production build with Vite...')
+        return build(config)
       })
-      .then(({ previousFileSizes }) => {
+      .then(() => {
         console.log(chalk.green('Compiled successfully.\n'))
-        console.log('File sizes after gzip:\n')
 
-        // Measure and print file sizes
-        return measureFileSizesBeforeBuild(paths.appBuild).then((newFileSizes) => {
-          printFileSizesAfterBuild(
-            newFileSizes,
-            previousFileSizes,
-            paths.appBuild,
-            WARN_AFTER_BUNDLE_GZIP_SIZE,
-            WARN_AFTER_CHUNK_GZIP_SIZE,
-          )
-
-          const appPackage = require(paths.appPackageJson)
-          const publicUrl = paths.publicUrlOrPath
-          const publicPath = config.base
-          const buildFolder = path.relative(process.cwd(), paths.appBuild)
-          printHostingInstructions(appPackage, publicUrl, publicPath, buildFolder, hasYarnLock)
-        })
+        const appPackage = require(paths.appPackageJson)
+        const publicUrl = paths.publicUrlOrPath
+        const buildFolder = path.relative(process.cwd(), paths.appBuild)
+        printHostingInstructions(appPackage, publicUrl, config.base, buildFolder, hasYarnLock)
       })
       .catch((err) => {
         console.log(chalk.red('Failed to compile.\n'))
@@ -91,14 +70,6 @@ versioning()
     }
     process.exit(1)
   })
-
-async function buildVite(previousFileSizes) {
-  console.log('Creating an optimized production build with Vite...')
-
-  await build(config)
-
-  return { previousFileSizes }
-}
 
 function copyPublicFolder() {
   fs.copySync(paths.appPublic, paths.appBuild, {

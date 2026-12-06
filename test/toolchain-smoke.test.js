@@ -42,6 +42,41 @@ describe('toolchain smoke tests', () => {
     assert.match(startSource, /process\.env\.BUNDLER \|\| 'vite'/)
   })
 
+  it('compiles a consumer entry through the Vite CLI', function () {
+    this.timeout(30000)
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'rels-vite-smoke-'))
+    try {
+      fs.mkdirSync(path.join(cwd, 'public'))
+      fs.mkdirSync(path.join(cwd, 'src'))
+      fs.writeFileSync(
+        path.join(cwd, 'package.json'),
+        JSON.stringify({
+          name: 'rels-vite-smoke',
+          version: '1.0.0',
+          browserslist: ['Chrome >= 93'],
+        }),
+      )
+      const html = '<!doctype html><script type="module" src="/src/index.js"></script>'
+      // The wrapper checks public/index.html; Vite resolves the root entry.
+      fs.writeFileSync(path.join(cwd, 'public/index.html'), html)
+      fs.writeFileSync(path.join(cwd, 'index.html'), html)
+      fs.writeFileSync(path.join(cwd, 'src/index.js'), 'document.title = "rels-vite-smoke"\n')
+      const result = runNode(cliPath, ['build'], {
+        cwd,
+        env: { ...process.env, BUNDLER: 'vite', BUILD_PATH: 'build' },
+        timeout: 25000,
+      })
+      assert.ifError(result.error)
+      assert.strictEqual(result.status, 0, `${result.stdout}\n${result.stderr}`)
+      const builtHtml = fs.readFileSync(path.join(cwd, 'build/index.html'), 'utf8')
+      const script = builtHtml.match(/src="\/(static\/js\/[^"/]+\.js)"/)
+      assert.ok(script, builtHtml)
+      assert.match(fs.readFileSync(path.join(cwd, 'build', script[1]), 'utf8'), /rels-vite-smoke/)
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true })
+    }
+  })
+
   it('routes dev and serve aliases through the bundler dispatcher', () => {
     for (const task of ['dev', 'serve']) {
       const result = runNode(cliPath, [task], {
