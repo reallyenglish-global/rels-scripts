@@ -42,6 +42,75 @@ describe('toolchain smoke tests', () => {
     assert.match(startSource, /process\.env\.BUNDLER \|\| 'vite'/)
   })
 
+  for (const [bundler, native] of [
+    ['vite', true],
+    ['vite', false],
+    ['webpack', false],
+  ]) {
+    const entry = native ? 'index.html' : 'public/index.html'
+    it(`compiles ${entry} through the ${bundler} build CLI`, function () {
+      this.timeout(60000)
+      const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'rels-build-'))
+      try {
+        fs.mkdirSync(path.join(cwd, 'src'))
+        fs.writeFileSync(
+          path.join(cwd, 'package.json'),
+          JSON.stringify({ name: 'rels-smoke', version: '1.0.0', browserslist: ['Chrome >= 93'] }),
+        )
+        if (!native) {
+          fs.mkdirSync(path.join(cwd, 'public'))
+          fs.writeFileSync(path.join(cwd, 'public/asset.txt'), 'public asset')
+        }
+        const tag = native ? '<script type="module" src="/src/main.js"></script>' : ''
+        fs.writeFileSync(path.join(cwd, entry), `<!doctype html><body>${tag}</body>`)
+        fs.writeFileSync(
+          path.join(cwd, native ? 'src/main.js' : 'src/index.js'),
+          "import label from './label.js'\nimport render from './template'\ndocument.title = render({ label }) + process.env.RELS_SMOKE\n",
+        )
+        fs.writeFileSync(path.join(cwd, 'src/label.js'), "module.exports = 'dependency-marker'\n")
+        fs.writeFileSync(path.join(cwd, 'src/template.hbs'), 'Hello {{this.label}}')
+        if (bundler === 'vite' && !native) {
+          fs.mkdirSync(path.join(cwd, 'src/assets'))
+          fs.writeFileSync(path.join(cwd, 'src/assets/pixel.svg'), '<svg width="1" height="1"/>')
+          fs.writeFileSync(
+            path.join(cwd, 'src/site.css'),
+            'body { background: url(../../assets/pixel.svg) }',
+          )
+          fs.appendFileSync(path.join(cwd, 'src/index.js'), "import './site.css'\n")
+        }
+        const result = runNode(cliPath, ['build'], {
+          cwd,
+          env: {
+            ...process.env,
+            BUNDLER: native ? '' : bundler,
+            BUILD_PATH: 'dist',
+            PUBLIC_URL: '/demo/',
+            RELS_SMOKE: 'compiled-marker',
+            RELS_SCRIPTS_SEMANTIC_VERSION: 'false',
+          },
+          timeout: 55000,
+        })
+        assert.ifError(result.error)
+        assert.strictEqual(result.status, 0, `${result.stdout}\n${result.stderr}`)
+        const output = (file) => fs.readFileSync(path.join(cwd, 'dist', file), 'utf8')
+        const html = output('index.html')
+        const script = html.match(/src="\/demo\/(static\/js\/[^"/]+\.js)"/)
+        assert.ok(script, html)
+        assert.match(output(script[1]), /dependency-marker/)
+        assert.match(output(script[1]), /compiled-marker/)
+        if (bundler === 'vite' && !native) {
+          const css = html.match(/href="\/demo\/(static\/media\/[^"/]+\.css)"/)
+          assert.ok(css, html)
+          assert.match(output(css[1]), /data:image\/svg/)
+        }
+        if (!native) assert.strictEqual(output('asset.txt'), 'public asset')
+        assert.strictEqual(fs.existsSync(path.join(cwd, 'index.html')), native)
+      } finally {
+        fs.rmSync(cwd, { recursive: true, force: true })
+      }
+    })
+  }
+
   it('routes dev and serve aliases through the bundler dispatcher', () => {
     for (const task of ['dev', 'serve']) {
       const result = runNode(cliPath, [task], {
