@@ -41,6 +41,7 @@ module.exports = function (mode) {
     // Build config
     build: {
       outDir: paths.appBuild,
+      commonjsOptions: { include: [/node_modules/, /\/src\//], transformMixedEsModules: true },
       assetsDir: 'static',
       sourcemap: process.env.GENERATE_SOURCEMAP !== 'false',
       minify: isEnvProduction ? 'terser' : false,
@@ -57,7 +58,7 @@ module.exports = function (mode) {
 
     // Resolve config
     resolve: {
-      extensions: ['.js', '.json', '.jsx', '.ts', '.tsx'],
+      extensions: ['.js', '.json', '.jsx', '.ts', '.tsx', '.hbs'],
       alias: {
         // Add any webpack aliases from modules.webpackAliases if needed
       },
@@ -92,15 +93,17 @@ module.exports = function (mode) {
     },
 
     // Define environment variables
-    define: env.stringified['process.env'],
+    define: Object.fromEntries(
+      Object.entries(env.stringified['process.env']).map(([key, value]) => [
+        `process.env.${key}`,
+        value,
+      ]),
+    ),
 
     // Plugins
     plugins: [
-      react({
-        babel: {
-          configFile: path.resolve(__dirname, '../babel.config.js'),
-        },
-      }),
+      // Preserve ES modules for Rollup; the shared Babel preset emits require().
+      react(),
 
       // SVG as React components (match @svgr/webpack behavior)
       svgr({
@@ -115,10 +118,17 @@ module.exports = function (mode) {
         },
       }),
 
-      // Handlebars support
-      handlebars({
-        // Match handlebars-loader behavior
-      }),
+      // vite-plugin-handlebars processes HTML, not templates imported from JS.
+      handlebars(),
+      {
+        name: 'rels-handlebars-modules',
+        transform(source, id) {
+          if (!id.endsWith('.hbs')) return null
+          const runtime = JSON.stringify(require.resolve('handlebars/runtime'))
+          const template = require('handlebars').precompile(source)
+          return `import Handlebars from ${runtime}; export default Handlebars.template(${template});`
+        },
+      },
 
       // RELS-specific plugins
       relsAssetsPlugin(),

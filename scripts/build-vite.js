@@ -24,8 +24,9 @@ const hasYarnLock = fs.existsSync(paths.yarnLockFile)
 
 const isInteractive = process.stdout.isTTY
 
-// Check required files
-if (!checkRequiredFiles([paths.appHtml, paths.appIndexJs])) {
+const rootHtml = path.join(paths.appPath, 'index.html')
+const legacyEntry = !fs.existsSync(rootHtml)
+if (legacyEntry && !checkRequiredFiles([paths.appHtml, paths.appIndexJs])) {
   process.exit(1)
 }
 
@@ -42,10 +43,29 @@ versioning()
   })
   .then(() => {
     config = configFactory('production')
+    if (legacyEntry) {
+      const { legacyHtmlPlugin } = require('../config/vite/plugins')
+      config.plugins.unshift(legacyHtmlPlugin(rootHtml, paths))
+      // Sass partials may refer to src/assets relative to the partial rather
+      // than the compiled stylesheet. Prefer normal resolution when possible.
+      config.resolve.alias = [
+        {
+          find: /^(?:\.\.\/)+assets\//,
+          replacement: '$&',
+          async customResolver(source, importer, options) {
+            const resolved = await this.resolve(source, importer, { ...options, skipSelf: true })
+            if (resolved || !/\.(?:scss|sass|css)$/.test(importer)) return resolved
+            const asset = source.replace(/^(?:\.\.\/)+/, '')
+            return this.resolve(path.join(paths.appSrc, asset), importer, {
+              ...options,
+              skipSelf: true,
+            })
+          },
+        },
+      ]
+    }
     return checkBrowsers(paths.appPath, isInteractive)
       .then(() => {
-        fs.emptyDirSync(paths.appBuild)
-        copyPublicFolder()
         console.log('Creating an optimized production build with Vite...')
         return build(config)
       })
@@ -70,10 +90,3 @@ versioning()
     }
     process.exit(1)
   })
-
-function copyPublicFolder() {
-  fs.copySync(paths.appPublic, paths.appBuild, {
-    dereference: true,
-    filter: (file) => file !== paths.appHtml,
-  })
-}

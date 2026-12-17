@@ -82,6 +82,13 @@ npm run dev
 npm run build
 ```
 
+For production builds, Vite uses the app's root `index.html` and its module
+scripts. If that file is absent, `rels-scripts build` uses `public/index.html`
+as a Webpack-style template and injects `src/index.js` in memory. No duplicate
+HTML or source edits are needed. Use a root entry if you supply your own module
+script. The fallback is build-only; it does not change the dev server or emit
+Webpack's `asset-manifest.json`.
+
 ### Using webpack compatibility mode
 
 ```bash
