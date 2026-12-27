@@ -55,7 +55,7 @@ versioning()
   })
   .then(() => {
     config = configFactory('production')
-    checkBrowsers(paths.appPath, isInteractive)
+    return checkBrowsers(paths.appPath, isInteractive)
       .then(() => {
         // First, read the current file sizes in build directory.
         // This lets us display how much they changed later.

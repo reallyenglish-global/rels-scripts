@@ -18,20 +18,15 @@ const { build } = require('vite')
 const configFactory = require('../config/vite.config')
 const paths = require('../config/paths')
 const checkRequiredFiles = require('react-dev-utils/checkRequiredFiles')
-const FileSizeReporter = require('react-dev-utils/FileSizeReporter')
 const printHostingInstructions = require('react-dev-utils/printHostingInstructions')
 
-const measureFileSizesBeforeBuild = FileSizeReporter.measureFileSizesBeforeBuild
-const printFileSizesAfterBuild = FileSizeReporter.printFileSizesAfterBuild
 const hasYarnLock = fs.existsSync(paths.yarnLockFile)
-
-const WARN_AFTER_BUNDLE_GZIP_SIZE = 512 * 1024
-const WARN_AFTER_CHUNK_GZIP_SIZE = 1024 * 1024
 
 const isInteractive = process.stdout.isTTY
 
-// Check required files
-if (!checkRequiredFiles([paths.appHtml, paths.appIndexJs])) {
+const rootHtml = path.join(paths.appPath, 'index.html')
+const legacyEntry = !fs.existsSync(rootHtml)
+if (legacyEntry && !checkRequiredFiles([paths.appHtml, paths.appIndexJs])) {
   process.exit(1)
 }
 
@@ -48,35 +43,39 @@ versioning()
   })
   .then(() => {
     config = configFactory('production')
-    checkBrowsers(paths.appPath, isInteractive)
+    if (legacyEntry) {
+      const { legacyHtmlPlugin } = require('../config/vite/plugins')
+      config.plugins.unshift(legacyHtmlPlugin(rootHtml, paths))
+      // Sass partials may refer to src/assets relative to the partial rather
+      // than the compiled stylesheet. Prefer normal resolution when possible.
+      config.resolve.alias = [
+        {
+          find: /^(?:\.\.\/)+assets\//,
+          replacement: '$&',
+          async customResolver(source, importer, options) {
+            const resolved = await this.resolve(source, importer, { ...options, skipSelf: true })
+            if (resolved || !/\.(?:scss|sass|css)$/.test(importer)) return resolved
+            const asset = source.replace(/^(?:\.\.\/)+/, '')
+            return this.resolve(path.join(paths.appSrc, asset), importer, {
+              ...options,
+              skipSelf: true,
+            })
+          },
+        },
+      ]
+    }
+    return checkBrowsers(paths.appPath, isInteractive)
       .then(() => {
-        return measureFileSizesBeforeBuild(paths.appBuild)
+        console.log('Creating an optimized production build with Vite...')
+        return build(config)
       })
-      .then((previousFileSizes) => {
-        fs.emptyDirSync(paths.appBuild)
-        copyPublicFolder()
-        return buildVite(previousFileSizes)
-      })
-      .then(({ previousFileSizes }) => {
+      .then(() => {
         console.log(chalk.green('Compiled successfully.\n'))
-        console.log('File sizes after gzip:\n')
 
-        // Measure and print file sizes
-        return measureFileSizesBeforeBuild(paths.appBuild).then((newFileSizes) => {
-          printFileSizesAfterBuild(
-            newFileSizes,
-            previousFileSizes,
-            paths.appBuild,
-            WARN_AFTER_BUNDLE_GZIP_SIZE,
-            WARN_AFTER_CHUNK_GZIP_SIZE,
-          )
-
-          const appPackage = require(paths.appPackageJson)
-          const publicUrl = paths.publicUrlOrPath
-          const publicPath = config.base
-          const buildFolder = path.relative(process.cwd(), paths.appBuild)
-          printHostingInstructions(appPackage, publicUrl, publicPath, buildFolder, hasYarnLock)
-        })
+        const appPackage = require(paths.appPackageJson)
+        const publicUrl = paths.publicUrlOrPath
+        const buildFolder = path.relative(process.cwd(), paths.appBuild)
+        printHostingInstructions(appPackage, publicUrl, config.base, buildFolder, hasYarnLock)
       })
       .catch((err) => {
         console.log(chalk.red('Failed to compile.\n'))
@@ -91,18 +90,3 @@ versioning()
     }
     process.exit(1)
   })
-
-async function buildVite(previousFileSizes) {
-  console.log('Creating an optimized production build with Vite...')
-
-  await build(config)
-
-  return { previousFileSizes }
-}
-
-function copyPublicFolder() {
-  fs.copySync(paths.appPublic, paths.appBuild, {
-    dereference: true,
-    filter: (file) => file !== paths.appHtml,
-  })
-}
